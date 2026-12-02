@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {Script} from 'node:vm';
 import worker from '../dist/server/index.js';
 class Bucket {
  constructor(){this.files=new Map();this.version=0;}
@@ -9,6 +11,17 @@ class Bucket {
  async list({prefix}){return {objects:[...this.files.values()].filter(o=>o.key.startsWith(prefix)),truncated:false};}
 }
 const req=(path,options={})=>new Request('https://example.test'+path,options);
+test('packaged browser script is unchanged and can be parsed',async()=>{
+ const response=await worker.fetch(req('/app.js'),{});
+ const script=await response.text();
+ assert.equal(response.status,200);
+ assert.equal(script,readFileSync(new URL('../web/app.js',import.meta.url),'utf8'));
+ assert.doesNotThrow(()=>new Script(script));
+ for(const name of ['style.css','responsive.css','index.html']){
+  const r=await worker.fetch(req(name==='index.html'?'/':'/'+name),{});
+  assert.equal(await r.text(),readFileSync(new URL('../web/'+name,import.meta.url),'utf8'));
+ }
+});
 test('R2 media supports prefix, suffix, end clamping and invalid ranges',async()=>{
  const BUCKET=new Bucket(),id='a'.repeat(32);await BUCKET.put('audio/'+id+'.mp3','0123456789');
  for(const [range,status,expected] of [['bytes=0-3',206,'0123'],['bytes=-3',206,'789'],['bytes=8-99',206,'89'],['bytes=10-',416,''],['bytes=-0',416,'']]){

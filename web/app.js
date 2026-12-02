@@ -10,6 +10,7 @@ let toastTimer;
 function toast(text) { $('#toast').textContent = text; $('#toast').classList.add('visible'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').classList.remove('visible'), 4200); }
 async function api(path, data) {
   const response = await fetch('/api/' + path, data === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
+  if (!response.headers.get('content-type')?.includes('application/json')) throw Error('로그인이 만료되었을 수 있습니다. 다시 로그인해 주세요.');
   const result = await response.json();
   if (!response.ok) throw Error(result.error || '요청을 처리하지 못했습니다.');
   return result;
@@ -62,11 +63,49 @@ function render() {
   });
 }
 async function refresh() {
-  const data = await api('library'); tracks = data.tracks; playlists = data.playlists; renderPlaylists(); $('#cloud-status').textContent = data.uploaded < data.total ? `음원 옮기는 중 · ${data.uploaded} / ${data.total}개 재생 가능` : `클라우드 보관함 · ${data.total}개 음원 · 모든 기기에서 함께`;
-  if (current) current = tracks.find(t => t.id === current.id) || current;
-  render();
+  try {
+    const data = await api('library');
+    if (!Array.isArray(data.tracks) || !Array.isArray(data.playlists)) throw Error('보관함 응답을 확인하지 못했습니다. 다시 시도해 주세요.');
+    tracks = data.tracks; playlists = data.playlists; renderPlaylists();
+    $('#library-load-error').hidden = true;
+    $('#cloud-status').textContent = data.uploaded < data.total ? `음원 옮기는 중 · ${data.uploaded} / ${data.total}개 재생 가능` : `클라우드 보관함 · ${data.total}개 음원 · 모든 기기에서 함께`;
+    if (current) current = tracks.find(t => t.id === current.id) || current;
+    render();
+  } catch (e) {
+    $('#cloud-status').textContent = '보관함 연결을 다시 확인해 주세요.';
+    $('#library-load-error').hidden = false;
+    $('#load-error-message').textContent = e.message === 'Failed to fetch' ? '네트워크 연결을 확인하고 다시 시도해 주세요.' : e.message;
+    throw e;
+  }
 }
+const mobileLayout = window.matchMedia('(max-width: 900px)');
+function setMobileMenu(open, restoreFocus = true) {
+  open = open && mobileLayout.matches;
+  document.body.classList.toggle('menu-open', open);
+  $('#mobile-menu').setAttribute('aria-expanded', String(open));
+  $('#mobile-menu').setAttribute('aria-label', open ? '메뉴 닫기' : '메뉴 열기');
+  $('#menu-backdrop').hidden = !open;
+  $('#sidebar').inert = mobileLayout.matches && !open;
+  if (open) $('#menu-close').focus();
+  else if (restoreFocus && mobileLayout.matches) $('#mobile-menu').focus();
+}
+$('#mobile-menu').onclick = () => setMobileMenu(!document.body.classList.contains('menu-open'));
+$('#menu-close').onclick = $('#menu-backdrop').onclick = () => setMobileMenu(false);
+mobileLayout.addEventListener('change', () => setMobileMenu(false, false));
+document.addEventListener('keydown', e => {
+  if (!document.body.classList.contains('menu-open')) return;
+  if (e.key === 'Escape') { setMobileMenu(false); return; }
+  if (e.key === 'Tab') {
+    const controls = [...$('#sidebar').querySelectorAll('button,a')].filter(el => el.getClientRects().length);
+    const first = controls[0], last = controls.at(-1);
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
+});
+setMobileMenu(false, false);
+$('#retry-library').onclick = guarded(refresh);
 function setView(next) {
+  setMobileMenu(false, false);
   view = next; $('#filter').value = '';
   $('#home-view').hidden = next !== 'home'; $('#search-view').hidden = next !== 'search';
   $('#library-section').hidden = next === 'search';
@@ -131,7 +170,7 @@ async function playAllRandom() {
   await playTrack(first, list);
   toast('팟캐스트를 제외한 '+list.length+'곡을 랜덤 재생합니다.');
 }
-$('#shuffle-all').onclick = guarded(playAllRandom);
+$('#shuffle-all').onclick = guarded(async () => { setMobileMenu(false); await playAllRandom(); });
 $('#hero-play').onclick = guarded(async () => { const artistTracks=tracks.filter(t=>t.artist==='이승환'); if (!artistTracks.length) return searchArtist('이승환 official'); await playTrack(artistTracks[0],artistTracks); });
 $('#queue-button').onclick = () => {
   $('#queue-list').innerHTML = queue.length ? queue.map((id,i) => { const t = tracks.find(t => t.id === id); return t ? `<button class="queue-item" data-id="${id}">${current?.id === id?'♫':i+1} · ${esc(t.title)}<small>${esc(t.artist)}</small></button>`:''; }).join('') : '<p class="muted">곡을 재생하면 대기열이 표시됩니다.</p>';
@@ -155,7 +194,8 @@ async function upload(files) {
     const duration = await new Promise((resolve,reject)=>{const probe=new Audio();const url=URL.createObjectURL(file);probe.onloadedmetadata=()=>{const n=probe.duration;URL.revokeObjectURL(url);Number.isFinite(n)&&n>0?resolve(n):reject(Error('오디오 길이를 확인하지 못했습니다.'));};probe.onerror=()=>{URL.revokeObjectURL(url);reject(Error('MP3 파일을 읽지 못했습니다.'));};probe.src=url;});
     toast(file.name + ' 가져오는 중…');
     const response = await fetch('/api/upload?name='+encodeURIComponent(file.name)+'&duration='+duration,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file});
-    const result = await response.json(); if (!response.ok) throw Error(result.error);
+    if (!response.headers.get('content-type')?.includes('application/json')) throw Error('로그인이 만료되었을 수 있습니다. 다시 로그인해 주세요.');
+  const result = await response.json(); if (!response.ok) throw Error(result.error);
   }
   await refresh(); toast('음악을 보관함에 저장했습니다.'); $('#import-dialog').close(); $('#file-input').value = '';
 }
