@@ -30,7 +30,7 @@ test('R2 media supports prefix, suffix, end clamping and invalid ranges',async()
  const head=await worker.fetch(req('/media/'+id,{method:'HEAD'}),{BUCKET});assert.equal(head.headers.get('Content-Length'),'10');assert.equal(await head.text(),'');
 });
 test('library seeded playlists survive edits and cross-origin writes are rejected',async()=>{
- const BUCKET=new Bucket();let r=await worker.fetch(req('/api/library'),{BUCKET});const initial=await r.json();assert.equal(initial.tracks.length,894);assert.deepEqual(initial.playlists.map(p=>p.tracks.length),[40,100,100,100,100,100,314,10,16,10,10]);
+ const BUCKET=new Bucket();let r=await worker.fetch(req('/api/library'),{BUCKET});const initial=await r.json();assert.equal(initial.tracks.length,954);assert.deepEqual(initial.playlists.map(p=>p.tracks.length),[60,100,100,100,100,100,314,10,36,10,30]);
  r=await worker.fetch(req('/api/like',{method:'POST',headers:{Origin:'https://evil.test'},body:'{}'}),{BUCKET});assert.equal(r.status,403);
  const id=initial.tracks[0].id;
  r=await worker.fetch(req('/api/like',{method:'POST',body:JSON.stringify({id,liked:true})}),{BUCKET});assert.equal(r.status,200);
